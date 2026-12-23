@@ -237,34 +237,59 @@
     const row = (name, list, total) => {
       const s = stats(list, sem), cls = total ? '' : name;
       return h('tr', { class: total && 'total' }, td('', name), td('n', s.size), td('n', num(s.avg)), td('n', pct(s.good, s.graded)),
-        td('hide-s', h('div', { class: 'stack', role: 'img', 'aria-label': RANKS.map((r, i) => r.name + ' ' + s.ranks[i]).join(', ') }, s.ranks.map((n, i) => n > 0 && h('i', { class: 'r' + i, title: RANKS[i].name + ': ' + n, style: { width: n / s.graded * 100 + '%' } })))),
+        td('n', s.debtors), td('n', s.debtTc),
         s.ranks.map((n, i) => td('n', n ? h('button', { class: 'cell', title: 'Xem danh sách', onclick: () => openList(cls, RANKS[i].name) }, n) : h('span', { class: 'sub' }, '0'))));
     };
     const main = db.terms.filter(t => !t.extra);
     const debtors = db.students.filter(s => s.sum.debtTc > 0).sort((a, b) => b.sum.debtTc - a.sum.debtTc || b.sum.debts.length - a.sum.debts.length);
     const courses = courseStats(db.students, sem).filter(c => c.failed).sort((a, b) => b.failed / b.taken - a.failed / a.taken);
     const pending = db.students.filter(s => s.sum.pending.length);
-    const groups = db.role === ADMIN ? db.classes : [];
+    const groups = db.role === ADMIN && db.classes.length > 1 ? db.classes : [];
+    const totalName = groups.length ? 'Tất cả' : db.classes[0];
+    const stackRow = (name, list, total) => {
+      const s = stats(list, sem);
+      return { name, total, cls: total ? '' : name, side: pct(s.good, s.graded), parts: RANKS.map((r, i) => ({ label: r.name, n: s.ranks[i], color: `var(${RANK_COLOR[i]})`, dark: i < 2 || i > 3 })) };
+    };
+    // Mỗi cột 0,1 điểm, các mốc xếp loại đều rơi đúng ranh giới cột
+    const tenths = db.students.map(s => gpaOf(s, sem)).filter(g => g != null).map(g => Math.min(39, Math.floor(round2(g) * 10 + 1e-6)));
+    const bins = [];
+    if (tenths.length) for (let k = Math.max(0, Math.min(...tenths) - 1); k <= Math.min(39, Math.max(...tenths) + 1); k++) {
+      const n = tenths.filter(t => t === k).length, rank = rankOf(k / 10);
+      bins.push({ label: num(k / 10, 1), axis: k % 2 === 0, n, color: `var(${RANK_COLOR[RANKS.findIndex(r => r.name === rank)]})`, tip: [`Từ ${num(k / 10, 1)} đến ${k === 39 ? '4,0' : 'dưới ' + num((k + 1) / 10, 1)}`, `${n} học viên, loại ${rank.toLowerCase()}`] });
+    }
+    const fails = db.terms.map(t => {
+      let n = 0;
+      db.students.forEach(s => (s.sum.terms.find(x => x.name === t.name)?.list || []).forEach(g => { if (g.letter === 'F') n++; }));
+      return { label: t.short, n, color: 'var(--red)', tip: [t.short, n + ' lượt môn bị điểm F'] };
+    });
+    const topTc = debtors.length ? debtors[0].sum.debtTc : 1;
+    const legend = () => h('p', { class: 'key' }, RANKS.map((r, i) => h('span', { style: { '--c': 'var(' + RANK_COLOR[i] + ')' } }, r.name + (r.min ? ' từ ' + num(r.min, 1) : ' dưới 2,0'))));
     return [
       h('div', { class: 'head' },
-        h('div', {}, h('h1', {}, db.role === ADMIN ? 'Kết quả toàn bộ ' + db.classes.length + ' lớp' : 'Lớp ' + db.classes[0]),
+        h('div', {}, h('h1', {}, groups.length ? 'Kết quả toàn bộ ' + groups.length + ' lớp' : 'Lớp ' + db.classes[0]),
           h('p', { class: 'lead' }, `${all.good} trên ${all.graded} học viên đạt loại khá trở lên (${pct(all.good, all.graded)}). ${all.debtors} học viên đang nợ môn, tổng cộng ${all.debtTc} tín chỉ.`)),
         h('div', { class: 'tools no-print' }, select(termOptions('Tích luỹ toàn khoá'), sem, v => setFilter('sem', v), 'Kỳ thống kê'), h('button', { class: 'btn', onclick: () => print() }, 'In'))),
       h('section', {}, h('h2', {}, 'Xếp loại theo lớp'),
-        table(['Lớp', ['Sĩ số', 'n'], ['Điểm TB', 'n'], ['Khá trở lên', 'n'], ['Tỉ lệ xếp loại', 'hide-s'], ...RANKS.map(r => [r.name, 'n'])],
-          [groups.map(c => row(c, db.students.filter(s => s.cls === c))), row(db.role === ADMIN ? 'Tất cả' : db.classes[0], db.students, true)]),
-        h('p', { class: 'key' }, RANKS.map((r, i) => h('span', { style: { '--c': 'var(' + RANK_COLOR[i] + ')' } }, r.name + (r.min ? ' từ ' + num(r.min, 1) : ' dưới 2,0')))),
+        h('p', { class: 'sub' }, 'Số trong thanh là số học viên, bấm vào để xem danh sách. Cột bên phải là tỉ lệ khá trở lên.'), legend(),
+        Charts.stack([...groups.map(c => stackRow(c, db.students.filter(s => s.cls === c))), stackRow(totalName, db.students, true)], (r, i) => openList(r.cls, RANKS[i].name)),
+        h('details', {}, h('summary', {}, 'Xem bảng số liệu'),
+          table(['Lớp', ['Sĩ số', 'n'], ['Điểm TB', 'n'], ['Khá trở lên', 'n'], ['Nợ môn', 'n'], ['Nợ TC', 'n'], ...RANKS.map(r => [r.name, 'n'])],
+            [groups.map(c => row(c, db.students.filter(s => s.cls === c))), row(totalName, db.students, true)])),
         pending.length > 0 && h('p', { class: 'notice' }, `${pending.length} học viên có môn chưa vào điểm (${[...new Set(pending.flatMap(s => s.sum.pending.map(c => c.name)))].join(', ')}). Các môn này chưa tính vào điểm trung bình.`)),
       h('div', { class: 'cols' },
-        h('section', {}, h('h2', {}, 'Nợ nhiều tín chỉ nhất'),
-          debtors.length ? table(['Học viên', ['Tín chỉ', 'n'], 'Môn'], debtors.slice(0, 8).map(s => h('tr', {}, td('', h('a', { class: 'name', href: studentPath(s) }, s.name), h('div', { class: 'sub' }, s.cls)), td('n red', s.sum.debtTc), td('sub', courseLink(s.sum.debts)))))
+        h('section', {}, h('h2', {}, 'Phân bố điểm trung bình'), h('p', { class: 'sub' }, 'Số học viên ở mỗi mức điểm hệ 4, màu theo xếp loại'), Charts.columns(bins, 'Phân bố điểm trung bình')),
+        h('section', {}, h('h2', {}, 'Điểm trung bình qua các học kỳ'), h('p', { class: 'sub' }, 'Hệ 4, các học kỳ chính'),
+          Charts.lines(main.map(t => t.short), db.classes.map(c => ({ name: c, values: main.map(t => stats(db.students.filter(s => s.cls === c), t.name).avg) })), 'Điểm trung bình từng lớp qua các học kỳ'))),
+      h('div', { class: 'cols' },
+        h('section', {}, h('h2', {}, 'Môn có tỉ lệ trượt cao nhất'), h('p', { class: 'sub' }, 'Tính theo lần học đầu tiên'),
+          courses.length ? Charts.bars(courses.slice(0, 8).map(c => ({ name: c.name, value: pct(c.failed, c.taken), share: c.failed / c.taken, tip: [c.name, `${c.failed} trên ${c.taken} học viên trượt lần đầu`] })), 'var(--red)')
+            : h('p', { class: 'empty' }, 'Không có môn nào bị trượt.'),
+          h('a', { class: 'link', href: '#/mon-hoc' }, 'Xem tất cả môn học')),
+        h('section', {}, h('h2', {}, 'Nợ nhiều tín chỉ nhất'), h('p', { class: 'sub' }, 'Số tín chỉ mỗi người còn nợ'),
+          debtors.length ? Charts.bars(debtors.slice(0, 8).map(s => ({ name: h('a', { class: 'name', href: studentPath(s) }, s.name), value: s.sum.debtTc, share: s.sum.debtTc / topTc, tip: [s.name + ', ' + s.cls, courseLink(s.sum.debts)] })), 'var(--red)')
             : h('p', { class: 'empty' }, 'Không có học viên nào nợ tín chỉ.'),
-          all.debtors > 0 && h('a', { class: 'link', href: '#/theo-doi' }, `Xem cả ${all.debtors} học viên nợ môn, gồm môn điều kiện`)),
-        h('section', {}, h('h2', {}, 'Môn có tỉ lệ trượt cao nhất'),
-          courses.length ? h('ul', { class: 'bars' }, courses.slice(0, 8).map(c => h('li', {}, h('span', {}, c.name), h('span', { class: 'n' }, `${c.failed}/${c.taken}`), h('div', { class: 'b' }, h('i', { style: { width: c.failed / c.taken * 100 + '%' } })))))
-            : h('p', { class: 'empty' }, 'Không có môn nào bị trượt.'))),
-      main.length > 1 && h('section', {}, h('h2', {}, 'Điểm trung bình qua các học kỳ'),
-        table(['Lớp', ...main.map(t => [t.short, 'n'])], db.classes.map(c => h('tr', {}, td('', c), main.map(t => td('n', num(stats(db.students.filter(s => s.cls === c), t.name).avg)))))))
+          all.debtors > 0 && h('a', { class: 'link', href: '#/theo-doi' }, `Xem cả ${all.debtors} học viên nợ môn, gồm môn điều kiện`))),
+      h('section', {}, h('h2', {}, 'Số lượt trượt qua các học kỳ'), h('p', { class: 'sub' }, 'Đếm mọi điểm F, gồm cả môn điều kiện và lần thi lại'), Charts.columns(fails, 'Số lượt trượt qua các học kỳ'))
     ];
   }
 
@@ -313,7 +338,7 @@
       h('div', {}, !own && h('a', { class: 'link no-print', href: '#/hoc-vien' }, 'Danh sách học viên'), h('h1', {}, s.name), h('p', { class: 'lead' }, s.id + ', lớp ' + s.cls)),
       h('div', { class: 'tools no-print' },
         transcript ? [h('a', { class: 'btn', href: base }, 'Xem thông tin'), h('button', { class: 'btn', onclick: () => print() }, 'In bảng điểm')]
-          : [db.role === ADMIN && h('button', { class: 'btn', onclick: () => editStudent(s) }, 'Sửa thông tin'), h('a', { class: 'btn main', href: toMarks }, 'Xem bảng điểm')]));
+          : [db.role === ADMIN && [accountButton(s, 'btn'), h('button', { class: 'btn', onclick: () => editStudent(s) }, 'Sửa thông tin')], h('a', { class: 'btn main', href: toMarks }, 'Xem bảng điểm')]));
     const score = h('dl', { class: 'score' }, [['Trung bình hệ 4', num(x.gpa4)], ['Hệ 10', num(x.gpa10)], ['Xếp loại', x.rank || '–'], ['Tín chỉ đã đạt', x.doneTc], ['Tín chỉ đang nợ', debtText(s), x.debts.length]]
       .map(([t, v, bad]) => h('div', {}, h('dt', {}, t), h('dd', { class: bad && 'red' }, v))));
     const debts = (x.debts.length > 0 || x.pending.length > 0) && h('section', {},
@@ -321,7 +346,9 @@
       x.pending.length > 0 && h('p', { class: 'notice' }, 'Chưa có điểm: ' + courseLink(x.pending) + '.'));
     if (!transcript) return [head, score,
       h('section', {}, h('h2', {}, 'Thông tin học viên'), h('dl', { class: 'facts' }, db.headers.map(k => h('div', {}, h('dt', {}, k), h('dd', {}, s.info[k] || h('span', { class: 'sub' }, 'Chưa có')))))),
-      x.terms.length > 0 && h('section', {}, h('h2', {}, 'Dải điểm toàn khoá'), strip(s, true), stripKey()), debts];
+      x.terms.length > 0 && h('section', {}, h('h2', {}, 'Dải điểm toàn khoá'), strip(s, true), stripKey()),
+      x.terms.filter(t => !t.extra && t.gpa4 != null).length > 1 && h('section', {}, h('h2', {}, 'Điểm trung bình qua các học kỳ'), h('p', { class: 'sub' }, 'Hệ 4, các học kỳ chính'),
+        Charts.lines(x.terms.filter(t => !t.extra).map(t => t.short), [{ name: s.name, values: x.terms.filter(t => !t.extra).map(t => t.gpa4) }], 'Điểm trung bình qua các học kỳ')), debts];
 
     const latest = new Map(x.courses.map(c => [c.key, c]));
     return [head, score, debts,
@@ -569,6 +596,36 @@
 
   /* ---------- Tài khoản ---------- */
   let issued = null;
+  function randomPassword() {
+    const abc = 'abcdefghjkmnpqrstuvwxyz23456789', out = [];
+    while (out.length < 9) crypto.getRandomValues(new Uint8Array(16)).forEach(b => { if (b < 248 && out.length < 9) out.push(abc[b % abc.length]); });
+    return out.join('');
+  }
+  function accountButton(s, cls) {
+    const a = db.accounts[s.id.toLowerCase()];
+    if (a && a.role === ADMIN) return null;
+    return h('button', { class: cls, onclick: () => passwordDialog(s) }, a ? 'Đổi mật khẩu' : 'Cấp tài khoản');
+  }
+  /** Tạo tài khoản hoặc đặt mật khẩu mới cho một học viên. */
+  function passwordDialog(s) {
+    const old = db.accounts[s.id.toLowerCase()];
+    const input = h('input', { name: 'pass', required: true, minlength: 8, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'none', value: randomPassword() });
+    const form = submitting(h('form', {}, h('p', { class: 'lead' }, `${s.name}, tên đăng nhập ${s.id}.` + (old ? ' Mật khẩu cũ sẽ không dùng được nữa.' : '')),
+      h('label', { class: 'f', style: { 'margin-top': '16px' } }, h('span', {}, 'Mật khẩu, ít nhất 8 ký tự'), h('span', { class: 'withbtn' }, input, h('button', { type: 'button', class: 'btn', onclick: () => { input.value = randomPassword(); } }, 'Tạo ngẫu nhiên'))),
+      !old && h('label', { class: 'f', style: { 'margin-top': '14px' } }, h('span', {}, 'Vai trò'), h('select', { name: 'role' }, h('option', {}, 'Học viên'), h('option', {}, LEADER))),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'must', checked: true }), h('span', {}, 'Yêu cầu học viên tự đổi mật khẩu ở lần đăng nhập tới')),
+      h('p', { class: 'err', role: 'alert' }),
+      h('div', { class: 'tools' }, h('button', { type: 'button', class: 'btn', onclick: () => d.close() }, 'Huỷ'), h('button', { type: 'submit', class: 'btn main' }, old ? 'Đổi mật khẩu' : 'Cấp tài khoản'))), async v => {
+      const pass = v.pass.trim();
+      db.accounts = (await call('setPassword', { id: s.id, pass, role: v.role, mustChange: !!v.must })).accounts;
+      render();
+      const text = `Tên đăng nhập: ${s.id}\nMật khẩu: ${pass}\n${location.origin + location.pathname}`;
+      form.replaceWith(h('div', {}, h('p', { class: 'lead' }, (old ? 'Đã đổi mật khẩu cho ' : 'Đã cấp tài khoản cho ') + s.name + '. Hãy sao chép ngay, mật khẩu sẽ không hiện lại.'),
+        h('dl', { class: 'facts', style: { margin: '14px 0 20px' } }, h('div', {}, h('dt', {}, 'Tên đăng nhập'), h('dd', {}, h('code', {}, s.id))), h('div', {}, h('dt', {}, 'Mật khẩu'), h('dd', {}, h('code', {}, pass)))),
+        h('div', { class: 'tools' }, h('button', { class: 'btn', onclick: async e => { try { await navigator.clipboard.writeText(text); e.target.textContent = 'Đã sao chép'; } catch (x) { toast('Trình duyệt không cho sao chép, hãy chọn và chép tay.'); } } }, 'Sao chép'), h('button', { class: 'btn main', onclick: () => d.close() }, 'Xong'))));
+    });
+    const d = dialog(old ? 'Đổi mật khẩu cho học viên' : 'Cấp tài khoản', form);
+  }
   function accountView() {
     const cls = filters.cls || '', list = db.students.filter(s => !cls || s.cls === cls), none = list.filter(s => !db.accounts[s.id.toLowerCase()]);
     async function issue(students, onlyNew, b) {
@@ -589,12 +646,9 @@
       try { db.accounts = (await call(name, body)).accounts; toast(done); } catch (e) { toast(e.message); }
       render();
     }
-    function reset(s) {
-      const d = dialog('Cấp lại mật khẩu', h('p', { class: 'lead' }, `Mật khẩu hiện tại của ${s.name} sẽ không dùng được nữa.`), h('div', { class: 'tools', style: { 'margin-top': '20px' } }, h('button', { class: 'btn', onclick: () => d.close() }, 'Huỷ'), h('button', { class: 'btn main', onclick: async e => { await issue([s], false, e.target); d.close(); } }, 'Cấp lại')));
-    }
     return [
       h('div', { class: 'head' }, h('div', {}, h('h1', {}, 'Tài khoản'), h('p', { class: 'lead' }, `Tên đăng nhập là mã số học viên. ${none.length ? none.length + ' người chưa có tài khoản.' : 'Mọi học viên đều đã có tài khoản.'}`)),
-        h('div', { class: 'tools' }, db.classes.length > 1 && select(classOptions(), cls, v => setFilter('cls', v), 'Lớp'), none.length > 0 && h('button', { class: 'btn main', onclick: e => issue(none, true, e.target) }, `Cấp mật khẩu cho ${none.length} người`))),
+        h('div', { class: 'tools' }, db.classes.length > 1 && select(classOptions(), cls, v => setFilter('cls', v), 'Lớp'), none.length > 0 && h('button', { class: 'btn main', onclick: e => issue(none, true, e.target) }, `Cấp tài khoản cho cả ${none.length} người`))),
       issued && issued.length > 0 && h('section', { style: { 'margin-bottom': '32px' } }, h('div', { class: 'notice' }, 'Mật khẩu tạm chỉ hiện một lần. Hãy tải danh sách và gửi riêng cho từng người; họ phải đổi mật khẩu ở lần đăng nhập đầu.'),
         table(['Học viên', ['Lớp', 'hide-s'], 'Tên đăng nhập', 'Mật khẩu tạm'], issued.map(x => h('tr', {}, td('', x.name), td('hide-s', x.cls), td('', x.id), td('', h('code', {}, x.pass))))),
         h('div', { class: 'tools', style: { 'margin-top': '14px' } }, h('button', { class: 'btn main', onclick: e => exportRows('Mật khẩu tạm', issued.map(x => ({ 'Họ và tên': x.name, 'Lớp': x.cls, 'Tên đăng nhập': x.id, 'Mật khẩu tạm': x.pass })), e.target) }, 'Tải danh sách'), h('button', { class: 'btn', onclick: () => { issued = null; render(); } }, 'Đã gửi xong, ẩn đi'))),
@@ -603,7 +657,7 @@
         return h('tr', {}, td('', h('a', { class: 'name', href: studentPath(s) }, s.name), h('div', { class: 'sub' }, s.id)), td('hide-s', s.cls),
           td('', !a ? h('span', { class: 'sub' }, 'Chưa có tài khoản') : a.role === ADMIN ? ADMIN : select([['Học viên', 'Học viên'], [LEADER, LEADER]], a.role, v => act('setRole', { id: s.id, role: v }, `${s.name} giờ là ${v.toLowerCase()}.`), 'Vai trò của ' + s.name)),
           td('hide-s', !a ? '' : a.locked ? h('span', { class: 'red' }, 'Tạm khoá') : a.mustChange ? 'Chưa đăng nhập lần đầu' : 'Đang dùng'),
-          td('', a && a.locked ? h('button', { class: 'link', onclick: () => act('unlock', { id: s.id }, 'Đã mở khoá.') }, 'Mở khoá') : a && a.role !== ADMIN ? h('button', { class: 'link', onclick: () => reset(s) }, 'Cấp lại mật khẩu') : ''));
+          td('', a && a.locked ? h('button', { class: 'link', style: { 'margin-right': '16px' }, onclick: () => act('unlock', { id: s.id }, 'Đã mở khoá.') }, 'Mở khoá') : '', accountButton(s, 'link')));
       }))
     ];
   }

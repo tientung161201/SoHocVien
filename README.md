@@ -6,7 +6,7 @@ Phần mềm quản lý thông tin và kết quả học tập của học viên
 
 | Vai trò | Xem | Sửa |
 |---|---|---|
-| Quản trị viên | Tất cả các lớp | Nhập điểm, sửa thông tin, cấp tài khoản |
+| Quản trị viên | Tất cả các lớp | Nhập điểm, sửa thông tin, cấp tài khoản, đổi mật khẩu học viên |
 | Lớp trưởng | Lớp mình | Không |
 | Học viên | Bản thân | Không |
 

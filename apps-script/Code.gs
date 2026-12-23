@@ -88,7 +88,7 @@ function route_(p) {
   if (me.role !== ADMIN) throw fail_('Tài khoản này không có quyền thực hiện việc đó.', 'FORBIDDEN');
   const admin = {
     importGrades: importGrades_, saveStudents: saveStudents_, deleteStudent: deleteStudent_,
-    issuePasswords: issuePasswords_, setRole: setRole_, unlock: unlock_
+    issuePasswords: issuePasswords_, setPassword: setPassword_, setRole: setRole_, unlock: unlock_
   };
   if (!Object.prototype.hasOwnProperty.call(admin, p.action)) throw fail_('Yêu cầu không hợp lệ.');
   return withLock_(function () { return admin[p.action](me, p); });
@@ -150,8 +150,10 @@ function authenticate_(token) {
   return { user: t.u, role: a.role, mustChange: a.mustChange };
 }
 
+let secret_ = null; // đọc một lần cho mỗi lượt chạy, vì băm mật khẩu cần dùng khoá nhiều lần
+
 function sign_(text) {
-  const key = PropertiesService.getScriptProperties().getProperty('SECRET');
+  const key = secret_ || (secret_ = PropertiesService.getScriptProperties().getProperty('SECRET'));
   if (!key) throw fail_('Máy chủ chưa được thiết lập.');
   return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(text, key, Utilities.Charset.UTF_8));
 }
@@ -212,6 +214,21 @@ function issuePasswords_(me, p) {
   });
   log_(me.user, 'Cấp mật khẩu', list.length + ' tài khoản');
   return { list: list, accounts: accountStatus_() };
+}
+
+/** Quản trị viên tự đặt mật khẩu cho một học viên; chưa có tài khoản thì tạo mới. */
+function setPassword_(me, p) {
+  const id = String(p.id || '').trim().toLowerCase();
+  const pass = String(p.pass || '');
+  if (!readStudents_().map[id]) throw fail_('Không tìm thấy học viên.');
+  if (pass.length < 8) throw fail_('Mật khẩu phải có ít nhất 8 ký tự.');
+  if (pass.toLowerCase() === id) throw fail_('Mật khẩu không được trùng tên đăng nhập.');
+  const accounts = readAccounts_();
+  const old = accounts.map[id];
+  if (old && old.role === ADMIN) throw fail_('Không đổi mật khẩu của quản trị viên tại đây.');
+  savePassword_(accounts, id, pass, old ? old.role : p.role === LEADER ? LEADER : STUDENT, p.mustChange !== false);
+  log_(me.user, old ? 'Đổi mật khẩu cho học viên' : 'Tạo tài khoản', id);
+  return { accounts: accountStatus_() };
 }
 
 function setRole_(me, p) {
