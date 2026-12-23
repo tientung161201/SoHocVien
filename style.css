@@ -65,6 +65,7 @@ th.n { font: 500 14px/1.3 Barlow, sans-serif; }
 td:last-child, th:last-child { padding-right: 0; }
 .n + :not(.n) { padding-left: 14px; }
 td .link { white-space: nowrap; }
+th:first-child, td:first-child { min-width: 128px; }
 tr.total td { background: var(--field); font-weight: 600; }
 tr.total td:first-child { padding-left: 10px; }
 tbody tr.go { cursor: pointer; }
