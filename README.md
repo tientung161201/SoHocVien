@@ -23,5 +23,6 @@ Khi sửa `Code.gs`: **Triển khai > Quản lý các tùy chọn triển khai >
 
 - Trung bình tích luỹ theo tín chỉ, môn học nhiều lần lấy lần cao nhất, môn 0 tín chỉ là môn điều kiện và không tính vào trung bình.
 - Môn chưa có điểm được để riêng, không tính là 0.
+- Màn hình ưu tiên điểm hệ 10. Trung bình năm học gộp cả kỳ phụ và kỳ hè, môn học lại trong năm lấy lần cao nhất.
 - Xếp loại hệ 4: Xuất sắc từ 3,6; Giỏi từ 3,2; Khá từ 2,5; Trung bình khá từ 2,3; Trung bình từ 2,0.
 - Thêm cột vào trang `Học viên` thì cột tự hiện trên web. Cột có tên bắt đầu bằng "Ghi chú" chỉ quản trị viên thấy.

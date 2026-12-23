@@ -22,7 +22,7 @@
     const no = n ? Number(n[1]) : summer ? 2 : 1;
     const years = y ? y[1].slice(2) + '–' + y[2].slice(2) : '';
     return {
-      name, extra, order: (y ? Number(y[1]) : 0) * 10 + no * 2 + (extra ? 1 : 0),
+      name, extra, year: y ? y[1] : '', yearName: y ? 'Năm học ' + y[1] + ' - ' + y[2] : 'Chưa rõ năm học', order: (y ? Number(y[1]) : 0) * 10 + no * 2 + (extra ? 1 : 0),
       short: (summer ? 'Hè ' : extra ? 'Phụ HK' + no + ' ' : 'HK' + no + ' ') + years
     };
   }
@@ -109,11 +109,21 @@
       c.state = !c.best ? 'pending' : c.best.letter === 'F' ? 'debt' : 'pass';
       c.failed = graded.filter(g => g.letter === 'F').length;
     });
+    // Trung bình năm học: gộp mọi học kỳ trong năm (kể cả kỳ phụ, kỳ hè), môn học lại trong năm lấy lần cao nhất
+    const Y = [...new Set(T.map(t => t.year))].map(year => {
+      const inYear = T.filter(t => t.year === year), top = new Map();
+      inYear.forEach(t => t.list.forEach(g => {
+        const k = plain(g.course), o = top.get(k);
+        if (g.letter && (!o || g.four > o.four || (g.four === o.four && g.ten > o.ten))) top.set(k, g);
+      }));
+      const list = [...top.values()];
+      return { key: 'y' + year, name: inYear[0].yearName, short: 'Năm ' + inYear[0].short.split(' ').pop(), gpa4: average(list, 'four'), gpa10: average(list, 'ten'), tc: list.reduce((x, g) => x + g.tc, 0) };
+    });
     const best = C.filter(c => c.best).map(c => c.best);
     const debts = C.filter(c => c.state === 'debt');
     const gpa4 = average(best, 'four');
     return {
-      terms: T, courses: C, debts, pending: C.filter(c => c.state === 'pending'),
+      terms: T, years: Y, courses: C, debts, pending: C.filter(c => c.state === 'pending'),
       retakes: C.filter(c => c.tries.filter(g => g.letter).length > 1),
       gpa4, gpa10: average(best, 'ten'), rank: rankOf(gpa4),
       doneTc: C.filter(c => c.state === 'pass').reduce((x, c) => x + c.tc, 0),
@@ -128,5 +138,5 @@
     return remaining > 0 ? (target * (tc + remaining) - pts) / remaining : null;
   }
 
-  root.Calc = { RANKS, clean, plain, round2, rankOf, fromTen, term, parseSheet, summarize, average, needed };
+  root.Calc = { RANKS, SCALE, clean, plain, round2, rankOf, fromTen, term, parseSheet, summarize, average, needed };
 })(typeof window === 'undefined' ? globalThis : window);

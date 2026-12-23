@@ -1,7 +1,7 @@
 /* Giao diện Sổ học viên. Quyền xem do máy chủ quyết định, trang này chỉ hiển thị dữ liệu nhận được. */
 (function () {
   'use strict';
-  const { RANKS, clean, plain, round2, rankOf, fromTen, term, summarize, average, needed } = window.Calc;
+  const { RANKS, SCALE, clean, plain, round2, rankOf, fromTen, term, summarize, average, needed } = window.Calc;
   const XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
   const XLSX_SRI = 'sha512-r22gChDnGvBylk90+2e/ycr3RVrDi8DIOkIGNhJlKfuyQM4tIRAI062MaV8sfjQKYVGjOBaZBOA87z+IhZE9DA==';
   const app = document.getElementById('app');
@@ -89,7 +89,8 @@
     students.forEach(s => { s.sum = summarize(s.grades); });
     students.sort((a, b) => a.cls.localeCompare(b.cls, 'vi') || last(a.name).localeCompare(last(b.name), 'vi') || a.name.localeCompare(b.name, 'vi'));
     const terms = [...new Map(students.flatMap(s => s.sum.terms).map(t => [t.name, t])).values()].sort((a, b) => a.order - b.order);
-    db = { role: data.role, user: data.user, name: data.name, headers: data.headers, students, byId, terms, classes: [...new Set(students.map(s => s.cls))], accounts: data.accounts || {} };
+    const years = [...new Map(students.flatMap(s => s.sum.years).map(y => [y.key, y])).values()].sort((a, b) => a.key.localeCompare(b.key));
+    db = { role: data.role, user: data.user, name: data.name, headers: data.headers, students, byId, terms, years, classes: [...new Set(students.map(s => s.cls))], accounts: data.accounts || {} };
   }
   async function refresh() { take(await call('data')); }
 
@@ -210,37 +211,47 @@
     return h('select', { 'aria-label': label, onchange: e => onchange(e.target.value) }, options.map(([v, t]) => h('option', { value: v, selected: v === value }, t)));
   }
   const classOptions = () => [['', 'Tất cả các lớp'], ...db.classes.map(c => [c, c])];
-  const termOptions = first => [['', first], ...db.terms.map(t => [t.name, t.short + (t.extra ? '' : '')])];
+  // Khoảng thời gian: rỗng là toàn khoá, "y2024" là năm học, còn lại là tên học kỳ
+  const periodOptions = first => [['', first], ...db.years.map(y => [y.key, y.name]), ...db.terms.map(t => [t.name, t.short])];
+  const inPeriod = (sem, p) => !p || sem === p || 'y' + term(sem).year === p;
+  const periodName = p => { const y = db.years.find(x => x.key === p); return !p ? 'toàn khoá' : y ? y.name.toLowerCase() : term(p).short; };
   const setFilter = (k, v) => { filters[k] = v; render(); };
   const courseLink = (list) => list.map(c => c.name).join(', ');
 
-  function gpaOf(s, sem) {
-    if (!sem) return s.sum.gpa4;
-    const t = s.sum.terms.find(x => x.name === sem);
-    return t ? t.gpa4 : null;
-  }
+  const periodOf = (s, p) => !p ? s.sum : s.sum.years.find(x => x.key === p) || s.sum.terms.find(x => x.name === p) || { gpa4: null, gpa10: null };
+  const gpaOf = (s, p) => periodOf(s, p).gpa4;   // dùng để xếp loại
+  const tenOf = (s, p) => periodOf(s, p).gpa10;  // dùng để hiển thị
   function stats(list, sem) {
-    const g = list.map(s => gpaOf(s, sem)), have = g.filter(x => x != null);
+    const g = list.map(s => gpaOf(s, sem)), have = g.filter(x => x != null), ten = list.map(s => tenOf(s, sem)).filter(x => x != null);
+    const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
     return {
       size: list.length, graded: have.length, ranks: RANKS.map(r => g.filter(x => rankOf(x) === r.name).length),
-      avg: have.length ? have.reduce((a, b) => a + b, 0) / have.length : null,
+      avg: mean(ten), avg4: mean(have),
       good: have.filter(x => round2(x) >= 2.5).length,
       debtors: list.filter(s => s.sum.debts.length).length, debtTc: list.reduce((a, s) => a + s.sum.debtTc, 0)
     };
+  }
+
+  /** Đường điểm trung bình hệ 10, chuyển được giữa học kỳ và năm học. of(khoảng) trả về điểm. */
+  function trend(series) {
+    const byYear = filters.trend === 'year';
+    const list = byYear ? db.years.map(y => [y.key, y.short]) : db.terms.filter(t => !t.extra).map(t => [t.name, t.short]);
+    return h('section', {}, h('h2', {}, 'Điểm trung bình theo thời gian'), h('p', { class: 'sub' }, byYear ? 'Hệ 10, cả năm học gồm kỳ phụ và kỳ hè' : 'Hệ 10, các học kỳ chính'),
+      h('div', { class: 'tabs no-print', style: { 'margin-bottom': '6px' } }, [['', 'Theo học kỳ'], ['year', 'Theo năm học']].map(([k, t]) => h('button', { 'aria-pressed': String((filters.trend || '') === k), onclick: () => setFilter('trend', k) }, t))),
+      Charts.lines(list.map(x => x[1]), series.map(r => ({ name: r.name, values: list.map(x => r.of(x[0])) })), 'Điểm trung bình hệ 10 theo thời gian', 10));
   }
 
   /* ---------- Tổng quan ---------- */
   function overview() {
     const sem = filters.sem || '', all = stats(db.students, sem);
     if (!db.students.length) return [h('h1', {}, 'Chưa có học viên'), h('p', { class: 'lead' }, 'Bắt đầu bằng cách nhập tệp bảng điểm Excel.'), h('p', { style: { 'margin-top': '18px' } }, h('a', { class: 'btn main', href: '#/nhap-du-lieu' }, 'Nhập dữ liệu'))];
-    const openList = (cls, rank) => { filters = { ...filters, cls, rank, q: '', debt: '', rankSem: sem }; go('hoc-vien'); };
+    const openList = (cls, rank) => { filters = { ...filters, cls, rank, q: '', debt: '' }; go('hoc-vien'); };
     const row = (name, list, total) => {
       const s = stats(list, sem), cls = total ? '' : name;
-      return h('tr', { class: total && 'total' }, td('', name), td('n', s.size), td('n', num(s.avg)), td('n', pct(s.good, s.graded)),
+      return h('tr', { class: total && 'total' }, td('', name), td('n', s.size), td('n', num(s.avg)), td('n', num(s.avg4)), td('n', pct(s.good, s.graded)),
         td('n', s.debtors), td('n', s.debtTc),
         s.ranks.map((n, i) => td('n', n ? h('button', { class: 'cell', title: 'Xem danh sách', onclick: () => openList(cls, RANKS[i].name) }, n) : h('span', { class: 'sub' }, '0'))));
     };
-    const main = db.terms.filter(t => !t.extra);
     const debtors = db.students.filter(s => s.sum.debtTc > 0).sort((a, b) => b.sum.debtTc - a.sum.debtTc || b.sum.debts.length - a.sum.debts.length);
     const courses = courseStats(db.students, sem).filter(c => c.failed).sort((a, b) => b.failed / b.taken - a.failed / a.taken);
     const pending = db.students.filter(s => s.sum.pending.length);
@@ -250,12 +261,12 @@
       const s = stats(list, sem);
       return { name, total, cls: total ? '' : name, side: pct(s.good, s.graded), parts: RANKS.map((r, i) => ({ label: r.name, n: s.ranks[i], color: `var(${RANK_COLOR[i]})`, dark: i < 2 || i > 3 })) };
     };
-    // Mỗi cột 0,1 điểm, các mốc xếp loại đều rơi đúng ranh giới cột
-    const tenths = db.students.map(s => gpaOf(s, sem)).filter(g => g != null).map(g => Math.min(39, Math.floor(round2(g) * 10 + 1e-6)));
+    // Mỗi cột rộng 0,2 điểm hệ 10
+    const steps = db.students.map(s => tenOf(s, sem)).filter(g => g != null).map(g => Math.min(49, Math.floor(round2(g) * 5 + 1e-6)));
     const bins = [];
-    if (tenths.length) for (let k = Math.max(0, Math.min(...tenths) - 1); k <= Math.min(39, Math.max(...tenths) + 1); k++) {
-      const n = tenths.filter(t => t === k).length, rank = rankOf(k / 10);
-      bins.push({ label: num(k / 10, 1), axis: k % 2 === 0, n, color: `var(${RANK_COLOR[RANKS.findIndex(r => r.name === rank)]})`, tip: [`Từ ${num(k / 10, 1)} đến ${k === 39 ? '4,0' : 'dưới ' + num((k + 1) / 10, 1)}`, `${n} học viên, loại ${rank.toLowerCase()}`] });
+    if (steps.length) for (let k = Math.max(0, Math.min(...steps) - 1); k <= Math.min(49, Math.max(...steps) + 1); k++) {
+      const n = steps.filter(t => t === k).length;
+      bins.push({ label: num(k / 5, 1), n, color: 'var(--g2)', tip: [`Từ ${num(k / 5, 1)} đến ${k === 49 ? '10' : 'dưới ' + num((k + 1) / 5, 1)}`, n + ' học viên'] });
     }
     const fails = db.terms.map(t => {
       let n = 0;
@@ -268,18 +279,17 @@
       h('div', { class: 'head' },
         h('div', {}, h('h1', {}, groups.length ? 'Kết quả toàn bộ ' + groups.length + ' lớp' : 'Lớp ' + db.classes[0]),
           h('p', { class: 'lead' }, `${all.good} trên ${all.graded} học viên đạt loại khá trở lên (${pct(all.good, all.graded)}). ${all.debtors} học viên đang nợ môn, tổng cộng ${all.debtTc} tín chỉ.`)),
-        h('div', { class: 'tools no-print' }, select(termOptions('Tích luỹ toàn khoá'), sem, v => setFilter('sem', v), 'Kỳ thống kê'), h('button', { class: 'btn', onclick: () => print() }, 'In'))),
+        h('div', { class: 'tools no-print' }, select(periodOptions('Tích luỹ toàn khoá'), sem, v => setFilter('sem', v), 'Khoảng thời gian'), h('button', { class: 'btn', onclick: () => print() }, 'In'))),
       h('section', {}, h('h2', {}, 'Xếp loại theo lớp'),
-        h('p', { class: 'sub' }, 'Số trong thanh là số học viên, bấm vào để xem danh sách. Cột bên phải là tỉ lệ khá trở lên.'), legend(),
+        h('p', { class: 'sub' }, 'Kết quả ' + periodName(sem) + ', xếp loại theo hệ 4. Số trong thanh là số học viên, bấm vào để xem danh sách. Bên phải là tỉ lệ khá trở lên.'), legend(),
         Charts.stack([...groups.map(c => stackRow(c, db.students.filter(s => s.cls === c))), stackRow(totalName, db.students, true)], (r, i) => openList(r.cls, RANKS[i].name)),
         h('details', {}, h('summary', {}, 'Xem bảng số liệu'),
-          table(['Lớp', ['Sĩ số', 'n'], ['Điểm TB', 'n'], ['Khá trở lên', 'n'], ['Nợ môn', 'n'], ['Nợ TC', 'n'], ...RANKS.map(r => [r.name, 'n'])],
+          table(['Lớp', ['Sĩ số', 'n'], ['TB hệ 10', 'n'], ['TB hệ 4', 'n'], ['Khá trở lên', 'n'], ['Nợ môn', 'n'], ['Nợ TC', 'n'], ...RANKS.map(r => [r.name, 'n'])],
             [groups.map(c => row(c, db.students.filter(s => s.cls === c))), row(totalName, db.students, true)])),
         pending.length > 0 && h('p', { class: 'notice' }, `${pending.length} học viên có môn chưa vào điểm (${[...new Set(pending.flatMap(s => s.sum.pending.map(c => c.name)))].join(', ')}). Các môn này chưa tính vào điểm trung bình.`)),
       h('div', { class: 'cols' },
-        h('section', {}, h('h2', {}, 'Phân bố điểm trung bình'), h('p', { class: 'sub' }, 'Số học viên ở mỗi mức điểm hệ 4, màu theo xếp loại'), Charts.columns(bins, 'Phân bố điểm trung bình')),
-        h('section', {}, h('h2', {}, 'Điểm trung bình qua các học kỳ'), h('p', { class: 'sub' }, 'Hệ 4, các học kỳ chính'),
-          Charts.lines(main.map(t => t.short), db.classes.map(c => ({ name: c, values: main.map(t => stats(db.students.filter(s => s.cls === c), t.name).avg) })), 'Điểm trung bình từng lớp qua các học kỳ'))),
+        h('section', {}, h('h2', {}, 'Phân bố điểm trung bình'), h('p', { class: 'sub' }, 'Số học viên ở mỗi mức điểm hệ 10, ' + periodName(sem)), Charts.columns(bins, 'Phân bố điểm trung bình')),
+        trend(db.classes.map(c => ({ name: c, of: p => stats(db.students.filter(s => s.cls === c), p).avg })))),
       h('div', { class: 'cols' },
         h('section', {}, h('h2', {}, 'Môn có tỉ lệ trượt cao nhất'), h('p', { class: 'sub' }, 'Tính theo lần học đầu tiên'),
           courses.length ? Charts.bars(courses.slice(0, 8).map(c => ({ name: c.name, value: pct(c.failed, c.taken), share: c.failed / c.taken, tip: [c.name, `${c.failed} trên ${c.taken} học viên trượt lần đầu`] })), 'var(--red)')
@@ -295,11 +305,11 @@
 
   /* ---------- Danh sách học viên ---------- */
   function listView() {
-    const f = filters, sem = f.rankSem || '';
+    const f = filters, sem = f.sem || '';
     const shown = db.students.filter(s => (!f.cls || s.cls === f.cls) && (!f.rank || rankOf(gpaOf(s, sem)) === f.rank) &&
       (!f.debt || (f.debt === 'yes') === s.sum.debts.length > 0) && (!f.q || plain(s.name + ' ' + s.id + ' ' + Object.values(s.info).join(' ')).includes(plain(f.q))));
     const by = f.sort || 'name';
-    if (by === 'gpa') shown.sort((a, b) => (gpaOf(b, sem) ?? -1) - (gpaOf(a, sem) ?? -1));
+    if (by === 'gpa') shown.sort((a, b) => (tenOf(b, sem) ?? -1) - (tenOf(a, sem) ?? -1));
     if (by === 'debt') shown.sort((a, b) => b.sum.debtTc - a.sum.debtTc || b.sum.debts.length - a.sum.debts.length);
     const search = h('input', { type: 'search', placeholder: 'Tìm tên, mã số, quê quán', 'aria-label': 'Tìm học viên', value: f.q || '', oninput: e => {
       filters.q = e.target.value;
@@ -311,17 +321,18 @@
       n.setSelectionRange(at, at);
     }, oncompositionend: e => { filters.q = e.target.value; render(); app.querySelector('input[type=search]').focus(); } });
     return [
-      h('div', { class: 'head' }, h('div', {}, h('h1', {}, 'Học viên'), h('p', { class: 'lead' }, shown.length + ' trên ' + db.students.length + ' học viên' + (sem ? ', xếp loại theo ' + term(sem).short : ''))),
+      h('div', { class: 'head' }, h('div', {}, h('h1', {}, 'Học viên'), h('p', { class: 'lead' }, shown.length + ' trên ' + db.students.length + ' học viên' + ', điểm ' + periodName(sem))),
         h('div', { class: 'tools no-print' }, db.role === ADMIN && h('button', { class: 'btn', onclick: () => editStudent() }, 'Thêm học viên'), h('button', { class: 'btn', onclick: e => exportStudents(shown, e.target) }, 'Xuất Excel'))),
       h('div', { class: 'tools no-print', style: { 'margin-bottom': '14px' } }, search,
+        select(periodOptions('Điểm toàn khoá'), sem, v => setFilter('sem', v), 'Khoảng thời gian'),
         db.classes.length > 1 && select(classOptions(), f.cls || '', v => setFilter('cls', v), 'Lớp'),
         select([['', 'Mọi xếp loại'], ...RANKS.map(r => [r.name, r.name])], f.rank || '', v => setFilter('rank', v), 'Xếp loại'),
         select([['', 'Nợ môn: tất cả'], ['yes', 'Đang nợ môn'], ['no', 'Không nợ môn']], f.debt || '', v => setFilter('debt', v), 'Nợ môn'),
         select([['name', 'Xếp theo tên'], ['gpa', 'Điểm cao trước'], ['debt', 'Nợ nhiều trước']], by, v => setFilter('sort', v), 'Sắp xếp'),
-        (f.q || f.cls || f.rank || f.debt || sem) && h('button', { class: 'link', onclick: () => { filters = { sem: f.sem }; render(); } }, 'Bỏ lọc')),
-      shown.length ? table(['Học viên', ['Lớp', 'hide-s'], ['Dải điểm', 'hide-s'], ['Điểm TB', 'n'], 'Xếp loại', ['Nợ TC', 'n'], ['', 'no-print']], shown.map(s => {
-        const g = gpaOf(s, sem);
-        return h('tr', {}, td('', h('a', { class: 'name', href: studentPath(s) }, s.name), h('div', { class: 'sub' }, s.id)), td('hide-s', s.cls), td('hide-s', strip(s)), td('n', num(g)), td('', rankOf(g) || '–'),
+        (f.q || f.cls || f.rank || f.debt || sem) && h('button', { class: 'link', onclick: () => { filters = {}; render(); } }, 'Bỏ lọc')),
+      shown.length ? table(['Học viên', ['Lớp', 'hide-s'], ['Dải điểm', 'hide-s'], ['Hệ 10', 'n'], ['Hệ 4', 'n hide-s'], 'Xếp loại', ['Nợ TC', 'n'], ['', 'no-print']], shown.map(s => {
+        const g = gpaOf(s, sem), ten = tenOf(s, sem);
+        return h('tr', {}, td('', h('a', { class: 'name', href: studentPath(s) }, s.name), h('div', { class: 'sub' }, s.id)), td('hide-s', s.cls), td('hide-s', strip(s)), td('n', num(ten)), td('n hide-s', num(g)), td('', rankOf(g) || '–'),
           td('n' + (s.sum.debts.length ? ' red' : ''), debtText(s)), td('no-print', h('a', { class: 'link', href: studentPath(s) + '/bang-diem' }, 'Bảng điểm')));
       })) : h('p', { class: 'empty' }, 'Không có học viên nào khớp. Thử bỏ bớt điều kiện lọc.'),
       h('div', { class: 'hide-s' }, stripKey())
@@ -339,7 +350,7 @@
       h('div', { class: 'tools no-print' },
         transcript ? [h('a', { class: 'btn', href: base }, 'Xem thông tin'), h('button', { class: 'btn', onclick: () => print() }, 'In bảng điểm')]
           : [db.role === ADMIN && [accountButton(s, 'btn'), h('button', { class: 'btn', onclick: () => editStudent(s) }, 'Sửa thông tin')], h('a', { class: 'btn main', href: toMarks }, 'Xem bảng điểm')]));
-    const score = h('dl', { class: 'score' }, [['Trung bình hệ 4', num(x.gpa4)], ['Hệ 10', num(x.gpa10)], ['Xếp loại', x.rank || '–'], ['Tín chỉ đã đạt', x.doneTc], ['Tín chỉ đang nợ', debtText(s), x.debts.length]]
+    const score = h('dl', { class: 'score' }, [['Tích luỹ hệ 10', num(x.gpa10)], ['Tích luỹ hệ 4', num(x.gpa4)], ['Xếp loại', x.rank || '–'], ['Tín chỉ đã đạt', x.doneTc], ['Tín chỉ đang nợ', debtText(s), x.debts.length]]
       .map(([t, v, bad]) => h('div', {}, h('dt', {}, t), h('dd', { class: bad && 'red' }, v))));
     const debts = (x.debts.length > 0 || x.pending.length > 0) && h('section', {},
       x.debts.length > 0 && [h('h2', {}, 'Môn đang nợ'), table(['Môn', ['Tín chỉ', 'n'], ['Điểm cao nhất', 'n'], ['Số lần học', 'n']], x.debts.map(c => h('tr', {}, td('', c.name), td('n', c.tc || 'Điều kiện'), td('n red', mark(c.best.ten)), td('n', c.tries.length))))],
@@ -347,19 +358,27 @@
     if (!transcript) return [head, score,
       h('section', {}, h('h2', {}, 'Thông tin học viên'), h('dl', { class: 'facts' }, db.headers.map(k => h('div', {}, h('dt', {}, k), h('dd', {}, s.info[k] || h('span', { class: 'sub' }, 'Chưa có')))))),
       x.terms.length > 0 && h('section', {}, h('h2', {}, 'Dải điểm toàn khoá'), strip(s, true), stripKey()),
-      x.terms.filter(t => !t.extra && t.gpa4 != null).length > 1 && h('section', {}, h('h2', {}, 'Điểm trung bình qua các học kỳ'), h('p', { class: 'sub' }, 'Hệ 4, các học kỳ chính'),
-        Charts.lines(x.terms.filter(t => !t.extra).map(t => t.short), [{ name: s.name, values: x.terms.filter(t => !t.extra).map(t => t.gpa4) }], 'Điểm trung bình qua các học kỳ')), debts];
+x.terms.length > 0 && averages(x), x.terms.length > 1 && trend([{ name: s.name, of: p => tenOf(s, p) }]), debts];
 
     const latest = new Map(x.courses.map(c => [c.key, c]));
-    return [head, score, debts,
+    return [head, score, x.terms.length > 0 && averages(x), debts,
       h('section', {}, h('h2', {}, 'Bảng điểm'), !x.terms.length && h('p', { class: 'empty' }, 'Chưa có điểm nào.'),
-        x.terms.map(t => h('div', { class: 'term' }, h('h3', {}, t.name, h('small', {}, t.gpa4 == null ? 'Môn điều kiện' : `Trung bình ${num(t.gpa4)} (hệ 10: ${num(t.gpa10)}), ${t.tc} tín chỉ`)),
+        x.terms.map(t => h('div', { class: 'term' }, h('h3', {}, t.name, h('small', {}, t.gpa4 == null ? 'Môn điều kiện' : `Trung bình ${num(t.gpa10)} (hệ 4: ${num(t.gpa4)}), ${t.tc} tín chỉ`)),
           table(['Môn học', ['TC', 'n'], ['Hệ 10', 'n'], ['Hệ 4', 'n'], ['Chữ', 'n'], ['Ghi chú', 'hide-s']], t.list.map(g => {
             const c = latest.get(plain(g.course)), i = c.tries.indexOf(g);
             const notes = [g.tc === 0 && 'Môn điều kiện', i > 0 && 'Thi lại lần ' + i, g.letter === 'F' && (c.state === 'pass' ? 'Đã đạt ở ' + term(c.best.sem).short : i === c.tries.length - 1 && 'Đang nợ')].filter(Boolean).join(', ');
             return h('tr', {}, td('', g.course), td('n', g.tc), td('n' + (g.letter === 'F' ? ' red' : ''), mark(g.ten)), td('n', mark(g.four)), td('n', letterTag(g.letter)), td('sub hide-s', notes));
           }))))),
       h('section', { class: 'no-print' }, planner(s))];
+  }
+
+  /** Bảng trung bình: từng học kỳ, cả năm học, rồi tích luỹ toàn khoá. */
+  function averages(x) {
+    const line = (name, p, tc, cls) => h('tr', { class: cls }, td('', name), td('n', num(p.gpa10)), td('n', num(p.gpa4)), td('', rankOf(p.gpa4) || (p.tc === 0 ? 'Môn điều kiện' : '–')), td('n', tc));
+    return h('section', {}, h('h2', {}, 'Điểm trung bình'), table(['Thời gian', ['Hệ 10', 'n'], ['Hệ 4', 'n'], 'Xếp loại', ['Tín chỉ', 'n']], [
+      x.years.map(y => [x.terms.filter(t => 'y' + t.year === y.key).map(t => line((t.name.replace(/\s*(-\s*)?năm học.*$/i, '') || t.name).replace(/^(Học kỳ (?:phụ|hè).*?)\s*Học kỳ\s*/i, '$1 HK'), t, t.tc, 'inner')), line(y.name, y, y.tc, 'year')]),
+      line('Tích luỹ toàn khoá', x, x.doneTc + x.debtTc, 'total')]),
+      h('p', { class: 'sub', style: { 'margin-top': '8px' } }, 'Trung bình năm học và toàn khoá lấy lần học có điểm cao nhất của mỗi môn. Xếp loại theo hệ 4.'));
   }
 
   /** Dự tính: nhập điểm mong đợi cho môn nợ, môn chưa có điểm và môn sắp học. */
@@ -375,8 +394,8 @@
         const g = { tc, ten, ...fromTen(ten) }, i = r.course && r.course.best ? best.indexOf(r.course.best) : -1;
         if (i < 0) best.push(g); else if (g.four > best[i].four) best[i] = g;
       });
-      const g = average(best, 'four');
-      result.replaceChildren(h('span', {}, 'Trung bình dự tính'), h('b', {}, num(g)), h('span', {}, rankOf(g) || ''), g != null && x.gpa4 != null && h('span', { class: 'sub' }, 'Hiện tại ' + num(x.gpa4)));
+      const g = average(best, 'four'), ten = average(best, 'ten');
+      result.replaceChildren(h('span', {}, 'Tích luỹ dự tính'), h('b', {}, num(ten)), h('span', {}, 'hệ 4: ' + num(g) + (g == null ? '' : ', loại ' + rankOf(g).toLowerCase())), h('span', { class: 'sub' }, 'Hiện tại ' + num(x.gpa10) + ' (hệ 4: ' + num(x.gpa4) + ')'));
     }
     function draw() {
       body.replaceChildren(...rows.map(r => h('tr', {}, td('', r.course ? r.name : h('input', { class: 'wide', value: r.name, placeholder: 'Tên môn', 'aria-label': 'Tên môn', oninput: e => { r.name = e.target.value; } })),
@@ -388,7 +407,7 @@
     function drawGoal() {
       const n = needed(x, Number(target), Number(remain));
       out.textContent = n == null ? '–' : n <= 0 ? '0' : num(n);
-      tip.textContent = n == null ? 'Nhập số tín chỉ còn phải học.' : n > 4 ? 'Vượt quá 4,0 nên không thể đạt mốc này.' : n <= 0 ? 'Đã chắc chắn đạt mốc.' : 'theo hệ 4, tính trên các tín chỉ còn lại.';
+      tip.textContent = n == null ? 'Nhập số tín chỉ còn phải học.' : n > 4 ? 'Vượt quá 4,0 nên không thể đạt mốc này.' : n <= 0 ? 'Đã chắc chắn đạt mốc.' : `theo hệ 4, tức khoảng ${mark(SCALE.filter(r => r[2] >= n - 1e-9).pop()[0])} điểm hệ 10 trở lên mỗi môn.`;
     }
     goal.append(h('label', {}, 'Muốn đạt ', select(RANKS.slice(0, 5).map(r => [String(r.min), r.name + ' (' + num(r.min, 1) + ')']), target, v => { target = v; drawGoal(); }, 'Mục tiêu')),
       h('label', {}, 'khi còn ', h('input', { type: 'number', min: 1, max: 300, style: { width: '84px' }, 'aria-label': 'Số tín chỉ còn lại', oninput: e => { remain = e.target.value; drawGoal(); } }), ' tín chỉ thì cần trung bình'), out, tip);
@@ -431,7 +450,7 @@
   function watchView() {
     const tab = filters.tab || 'debt', sem = filters.wsem || '', cls = filters.cls || '';
     const list = db.students.filter(s => !cls || s.cls === cls), rows = [];
-    const inSem = g => !sem || g.sem === sem;
+    const inSem = g => inPeriod(g.sem, sem);
     if (tab === 'debt') list.forEach(s => s.sum.debts.forEach(c => { if (c.tries.some(inSem)) rows.push({ s, c, g: c.best }); }));
     if (tab === 'fail') list.forEach(s => s.sum.courses.forEach(c => c.tries.forEach(g => { if (g.letter === 'F' && inSem(g)) rows.push({ s, c, g }); })));
     if (tab === 'again') list.forEach(s => s.sum.retakes.forEach(c => { const g = c.tries.filter(t => t.letter).pop(); if (inSem(g)) rows.push({ s, c, g }); }));
@@ -453,7 +472,7 @@
     }
     return [
       h('div', { class: 'head' }, h('div', {}, h('h1', {}, 'Trượt và thi lại'), h('p', { class: 'lead' }, `${people} học viên, ${rows.length} lượt môn ${lead}.`)),
-        h('div', { class: 'tools no-print' }, db.classes.length > 1 && select(classOptions(), cls, v => setFilter('cls', v), 'Lớp'), select(termOptions('Mọi học kỳ'), sem, v => setFilter('wsem', v), 'Học kỳ'),
+        h('div', { class: 'tools no-print' }, db.classes.length > 1 && select(classOptions(), cls, v => setFilter('cls', v), 'Lớp'), select(periodOptions('Mọi học kỳ'), sem, v => setFilter('wsem', v), 'Thời gian'),
           h('button', { class: 'btn', onclick: e => exportRows('Theo dõi', rows.map(r => ({ 'Mã SV': r.s.id, 'Họ và tên': r.s.name, 'Lớp': r.s.cls, 'Môn học': r.c.name, 'Số tín chỉ': r.c.tc, 'Học kỳ': r.g.sem, 'Điểm hệ 10': r.g.ten, 'Điểm chữ': r.g.letter, 'Hiện tại': r.c.state === 'pass' ? 'Đã đạt' : 'Đang nợ' })), e.target) }, 'Xuất Excel'))),
       h('div', { class: 'tabs no-print' }, [['debt', 'Đang nợ môn'], ['fail', 'Danh sách trượt'], ['again', 'Đã thi lại']].map(([k, t]) => h('button', { 'aria-pressed': String(k === tab), onclick: () => setFilter('tab', k) }, t))),
       make.length ? table(heads, make) : h('p', { class: 'empty' }, 'Không có học viên nào trong danh sách này.')
@@ -465,7 +484,7 @@
     const m = new Map();
     list.forEach(s => s.sum.courses.forEach(c => {
       // Tỉ lệ trượt tính theo lần học đầu tiên; điểm hiện tại lấy lần cao nhất
-      const g = c.tries.find(t => t.letter && (!sem || t.sem === sem));
+      const g = c.tries.find(t => t.letter && inPeriod(t.sem, sem));
       if (!g) return;
       if (!m.has(c.key)) m.set(c.key, { name: c.name, tc: c.tc, classes: new Set(), taken: 0, failed: 0, debt: 0, ten: 0, letters: { A: 0, B: 0, C: 0, D: 0, F: 0 } });
       const x = m.get(c.key);
@@ -484,7 +503,7 @@
     list.sort(by === 'fail' ? (a, b) => b.failed / b.taken - a.failed / a.taken || a.name.localeCompare(b.name, 'vi') : by === 'avg' ? (a, b) => a.ten / a.taken - b.ten / b.taken : (a, b) => a.name.localeCompare(b.name, 'vi'));
     return [
       h('div', { class: 'head' }, h('div', {}, h('h1', {}, 'Môn học'), h('p', { class: 'lead' }, list.length + ' môn. Tỉ lệ trượt và phân bố điểm tính theo lần học đầu tiên.')),
-        h('div', { class: 'tools no-print' }, db.classes.length > 1 && select(classOptions(), cls, v => setFilter('cls', v), 'Lớp'), select(termOptions('Mọi học kỳ'), sem, v => setFilter('csem', v), 'Học kỳ'),
+        h('div', { class: 'tools no-print' }, db.classes.length > 1 && select(classOptions(), cls, v => setFilter('cls', v), 'Lớp'), select(periodOptions('Mọi học kỳ'), sem, v => setFilter('csem', v), 'Thời gian'),
           select([['fail', 'Trượt nhiều trước'], ['avg', 'Điểm thấp trước'], ['name', 'Theo tên môn']], by, v => setFilter('csort', v), 'Sắp xếp'))),
       list.length ? table(['Môn', ['TC', 'n'], db.classes.length > 1 && ['Lớp học môn này', 'hide-s'], ['Lượt học', 'n hide-s'], ['Điểm TB', 'n'], ['Phân bố A B C D F', 'hide-s'], ['Trượt', 'n'], ['Còn nợ', 'n']].filter(Boolean), list.map(c => h('tr', {}, td('', c.name), td('n', c.tc),
         db.classes.length > 1 && td('sub hide-s', c.classes.size === db.classes.length ? 'Tất cả' : [...c.classes].join(', ')), td('n hide-s', c.taken), td('n', num(c.ten / c.taken)),
@@ -514,7 +533,7 @@
     } catch (e) { toast(e.message); }
     if (button) button.disabled = false;
   }
-  const exportStudents = (list, b) => exportRows('Danh sách học viên', list.map(s => ({ ...s.info, 'TB hệ 4': s.sum.gpa4 == null ? '' : round2(s.sum.gpa4), 'TB hệ 10': s.sum.gpa10 == null ? '' : round2(s.sum.gpa10), 'Xếp loại': s.sum.rank || '', 'TC đã đạt': s.sum.doneTc, 'TC đang nợ': s.sum.debtTc, 'Môn đang nợ': courseLink(s.sum.debts) })), b);
+  const exportStudents = (list, b) => exportRows('Danh sách học viên', list.map(s => ({ ...s.info, 'Tích luỹ hệ 10': s.sum.gpa10 == null ? '' : round2(s.sum.gpa10), 'Tích luỹ hệ 4': s.sum.gpa4 == null ? '' : round2(s.sum.gpa4), ...Object.fromEntries([...db.years.map(y => [y.key, y.name]), ...db.terms.map(t => [t.name, t.short])].map(([p, n]) => [n + ' (hệ 10)', tenOf(s, p) == null ? '' : round2(tenOf(s, p))])), 'Xếp loại': s.sum.rank || '', 'TC đã đạt': s.sum.doneTc, 'TC đang nợ': s.sum.debtTc, 'Môn đang nợ': courseLink(s.sum.debts) })), b);
 
   /* ---------- Nhập dữ liệu ---------- */
   function importView() {

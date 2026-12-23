@@ -72,6 +72,9 @@ td .link { white-space: nowrap; }
 th:first-child, td:first-child { min-width: 128px; }
 tr.total td { background: var(--field); font-weight: 600; }
 tr.total td:first-child { padding-left: 10px; }
+tr.inner td:first-child { padding-left: 24px; }
+tr.year td { font-weight: 600; border-bottom-color: #979f88; }
+tr.year td:first-child { padding-left: 10px; }
 tbody tr.go { cursor: pointer; }
 tbody tr.go:hover td { background: var(--field); }
 .name { font-weight: 600; text-decoration: none; }

@@ -68,11 +68,11 @@
   }
 
   /** Đường theo học kỳ. series: [{name, values:[số hoặc null]}]. Quá 5 lớp thì vẽ xám, rê vào để làm nổi. */
-  function lines(ticks, series, label) {
+  function lines(ticks, series, label, max) {
     const many = series.length > LINE_COLORS.length, color = i => many ? '#a9ae9f' : LINE_COLORS[i];
     const wrap = el('div', 'c-lines'), all = series.flatMap(s => s.values).filter(v => v != null);
     if (!all.length) return el('p', 'empty', 'Chưa có điểm.');
-    const lo = Math.max(0, Math.floor((Math.min(...all) - 0.1) * 2) / 2), hi = Math.min(4, Math.max(lo + 1, Math.ceil((Math.max(...all) + 0.05) * 2) / 2));
+    const lo = Math.max(0, Math.floor((Math.min(...all) - 0.1) * 2) / 2), hi = Math.min(max, Math.max(lo + 1, Math.ceil((Math.max(...all) + 0.05) * 2) / 2)), step = hi - lo > 3 ? 1 : 0.5;
     if (series.length > 1 && !many) {
       const key = el('p', 'key line');
       series.forEach((s, i) => { const k = el('span', '', s.name); k.style.setProperty('--c', color(i)); key.append(k); });
@@ -85,7 +85,7 @@
       if (!W) return;
       const H = 230, L = 34, R = 44, T = 14, B = 30, x = i => ticks.length === 1 ? (L + W - R) / 2 : L + 14 + i * (W - L - R - 28) / (ticks.length - 1), y = v => T + (hi - v) / (hi - lo) * (H - T - B);
       const s = svg('svg', { width: W, height: H, role: 'img', 'aria-label': label });
-      for (let v = lo; v <= hi + 1e-9; v += 0.5) {
+      for (let v = lo; v <= hi + 1e-9; v += step) {
         s.append(svg('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: 'grid' }), svg('text', { x: L - 8, y: y(v) + 4, 'text-anchor': 'end' }, vi(v, 1)));
       }
       ticks.forEach((t, i) => s.append(svg('text', { x: x(i), y: H - 8, 'text-anchor': 'middle' }, W < 420 && ticks.length > 5 && i % 2 ? '' : t)));
