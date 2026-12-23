@@ -20,6 +20,7 @@ const PRIVATE_HEADER = /^ghi chú/i;     // cột chỉ quản trị viên thấ
 const SESSION_HOURS = 8;
 const MAX_WRONG = 5, LOCK_MINUTES = 15;
 const HASH_ROUNDS = 100;
+const BLOCKED = 9e15; // mốc thời gian ghi vào "Khoá đến" khi quản trị viên khoá hẳn
 
 /* ===== Thực đơn trong bảng tính ===== */
 
@@ -88,7 +89,7 @@ function route_(p) {
   if (me.role !== ADMIN) throw fail_('Tài khoản này không có quyền thực hiện việc đó.', 'FORBIDDEN');
   const admin = {
     importGrades: importGrades_, saveStudents: saveStudents_, deleteStudent: deleteStudent_,
-    issuePasswords: issuePasswords_, setPassword: setPassword_, setRole: setRole_, unlock: unlock_
+    issuePasswords: issuePasswords_, setPassword: setPassword_, setRole: setRole_, block: block_, unlock: unlock_
   };
   if (!Object.prototype.hasOwnProperty.call(admin, p.action)) throw fail_('Yêu cầu không hợp lệ.');
   return withLock_(function () { return admin[p.action](me, p); });
@@ -104,6 +105,7 @@ function login_(p) {
     const accounts = readAccounts_();
     const a = accounts.map[user];
     const now = Date.now();
+    if (a && Number(a.lockedUntil) >= BLOCKED) throw fail_('Tài khoản đã bị quản trị viên khoá.', 'LOCKED');
     if (a && Number(a.lockedUntil) > now) {
       throw fail_('Tài khoản tạm khoá do nhập sai nhiều lần. Thử lại sau ' + Math.ceil((a.lockedUntil - now) / 60000) + ' phút.', 'LOCKED');
     }
@@ -146,7 +148,7 @@ function authenticate_(token) {
   if (parts.length !== 2 || sign_('phien|' + parts[0]) !== parts[1]) throw expired;
   const t = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0])).getDataAsString('UTF-8'));
   const a = readAccounts_().map[t.u];
-  if (!a || t.e < Date.now() || String(a.version) !== t.v) throw expired;
+  if (!a || t.e < Date.now() || String(a.version) !== t.v || Number(a.lockedUntil) >= BLOCKED) throw expired;
   return { user: t.u, role: a.role, mustChange: a.mustChange };
 }
 
@@ -216,7 +218,7 @@ function issuePasswords_(me, p) {
   return { list: list, accounts: accountStatus_() };
 }
 
-/** Quản trị viên tự đặt mật khẩu cho một học viên; chưa có tài khoản thì tạo mới. */
+/** Quản trị viên đặt mật khẩu cho một học viên; chưa có tài khoản thì tạo mới. Học viên luôn phải tự đổi ở lần đăng nhập tới. */
 function setPassword_(me, p) {
   const id = String(p.id || '').trim().toLowerCase();
   const pass = String(p.pass || '');
@@ -226,7 +228,7 @@ function setPassword_(me, p) {
   const accounts = readAccounts_();
   const old = accounts.map[id];
   if (old && old.role === ADMIN) throw fail_('Không đổi mật khẩu của quản trị viên tại đây.');
-  savePassword_(accounts, id, pass, old ? old.role : p.role === LEADER ? LEADER : STUDENT, p.mustChange !== false);
+  savePassword_(accounts, id, pass, old ? old.role : p.role === LEADER ? LEADER : STUDENT, true);
   log_(me.user, old ? 'Đổi mật khẩu cho học viên' : 'Tạo tài khoản', id);
   return { accounts: accountStatus_() };
 }
@@ -243,6 +245,17 @@ function setRole_(me, p) {
   return { accounts: accountStatus_() };
 }
 
+function block_(me, p) {
+  const id = String(p.id).trim().toLowerCase();
+  const accounts = readAccounts_();
+  const a = accounts.map[id];
+  if (!a) throw fail_('Không tìm thấy tài khoản.');
+  if (a.role === ADMIN) throw fail_('Không khoá tài khoản quản trị viên tại đây.');
+  accounts.sheet.getRange(a.row, 7, 1, 2).setValues([['0', String(BLOCKED)]]);
+  log_(me.user, 'Khoá tài khoản', id);
+  return { accounts: accountStatus_() };
+}
+
 function unlock_(me, p) {
   const accounts = readAccounts_();
   const a = accounts.map[String(p.id).trim().toLowerCase()];
@@ -254,7 +267,7 @@ function unlock_(me, p) {
 function accountStatus_() {
   const map = readAccounts_().map, out = {}, now = Date.now();
   Object.keys(map).forEach(function (u) {
-    out[u] = { role: map[u].role, mustChange: map[u].mustChange, locked: Number(map[u].lockedUntil) > now };
+    out[u] = { role: map[u].role, mustChange: map[u].mustChange, locked: Number(map[u].lockedUntil) > now, blocked: Number(map[u].lockedUntil) >= BLOCKED };
   });
   return out;
 }

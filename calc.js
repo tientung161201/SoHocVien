@@ -2,18 +2,17 @@
 (function (root) {
   'use strict';
 
+  // Xếp loại theo điểm trung bình hệ 10. Muốn đổi mốc chỉ cần sửa cột min.
   const RANKS = [
-    { name: 'Xuất sắc', min: 3.6 }, { name: 'Giỏi', min: 3.2 }, { name: 'Khá', min: 2.5 },
-    { name: 'Trung bình khá', min: 2.3 }, { name: 'Trung bình', min: 2.0 }, { name: 'Yếu', min: 0 }
+    { name: 'Xuất sắc', min: 9 }, { name: 'Giỏi', min: 8 }, { name: 'Khá', min: 7 },
+    { name: 'Trung bình', min: 5 }, { name: 'Yếu', min: 0 }
   ];
-  const SCALE = [[9, 'A+', 4], [8.5, 'A', 3.7], [8, 'B+', 3.5], [7, 'B', 3], [6.5, 'C+', 2.5], [5.5, 'C', 2], [5, 'D+', 1.5], [4, 'D', 1], [0, 'F', 0]];
+  const PASS = 4; // dưới 4,0 là trượt (điểm F)
 
   const clean = s => String(s == null ? '' : s).normalize('NFC').replace(/\s+/g, ' ').trim();
   const plain = s => clean(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase();
   const round2 = n => Math.round((n + 1e-9) * 100) / 100;
   const rankOf = g => g == null ? null : RANKS.find(r => round2(g) >= r.min).name;
-  const fromTen = h => { const x = SCALE.find(r => h >= r[0] - 1e-9); return { letter: x[1], four: x[2] }; };
-
   /** Tách tên học kỳ như "Học kỳ phụ (1) Học kỳ 1 năm học 2024 - 2025". */
   function term(name) {
     const y = /(\d{4})\s*-\s*(\d{4})/.exec(name);
@@ -22,7 +21,7 @@
     const no = n ? Number(n[1]) : summer ? 2 : 1;
     const years = y ? y[1].slice(2) + '–' + y[2].slice(2) : '';
     return {
-      name, extra, year: y ? y[1] : '', yearName: y ? 'Năm học ' + y[1] + ' - ' + y[2] : 'Chưa rõ năm học', order: (y ? Number(y[1]) : 0) * 10 + no * 2 + (extra ? 1 : 0),
+      name, extra, no, years, main: 't' + (y ? y[1] : '') + '-' + no, year: y ? y[1] : '', yearName: y ? 'Năm học ' + y[1] + ' - ' + y[2] : 'Chưa rõ năm học', order: (y ? Number(y[1]) : 0) * 10 + no * 2 + (extra ? 1 : 0),
       short: (summer ? 'Hè ' : extra ? 'Phụ HK' + no + ' ' : 'HK' + no + ' ') + years
     };
   }
@@ -82,61 +81,59 @@
     throw new Error('Không nhận ra cấu trúc tệp. Cần bảng điểm toàn khoá, hoặc danh sách có cột "Mã SV".');
   }
 
-  const average = (list, field) => {
+  const average = list => {
     const l = list.filter(g => g.tc > 0 && g.letter);
     const tc = l.reduce((x, g) => x + g.tc, 0);
-    return tc ? l.reduce((x, g) => x + g.tc * g[field], 0) / tc : null;
+    return tc ? l.reduce((x, g) => x + g.tc * g.ten, 0) / tc : null;
   };
+  const sumTc = list => list.reduce((x, c) => x + c.tc, 0);
 
-  /** Tổng hợp một học viên. Môn học nhiều lần thì lấy lần có điểm cao nhất. */
+  /**
+   * Tổng hợp một học viên theo cấp: môn trong học kỳ, học kỳ trong năm học, năm học trong khoá.
+   * Môn học nhiều lần chỉ tính một lần: đặt ở học kỳ học đầu tiên, lấy điểm cao nhất.
+   */
   function summarize(list) {
-    const terms = new Map(), courses = new Map();
+    const courses = new Map();
     list.forEach(g => {
-      if (!terms.has(g.sem)) terms.set(g.sem, Object.assign(term(g.sem), { list: [] }));
-      terms.get(g.sem).list.push(g);
       const k = plain(g.course);
       if (!courses.has(k)) courses.set(k, { key: k, name: g.course, tries: [] });
-      courses.get(k).tries.push(g);
+      courses.get(k).tries.push(Object.assign(g, { term: term(g.sem) }));
     });
-    const T = [...terms.values()].sort((a, b) => a.order - b.order);
-    T.forEach(t => { t.gpa4 = average(t.list, 'four'); t.gpa10 = average(t.list, 'ten'); t.tc = t.list.reduce((x, g) => x + g.tc, 0); });
-    const C = [...courses.values()];
+    const C = [...courses.values()], years = new Map();
     C.forEach(c => {
-      c.tries.sort((a, b) => terms.get(a.sem).order - terms.get(b.sem).order);
+      c.tries.sort((a, b) => a.term.order - b.term.order);
       const graded = c.tries.filter(g => g.letter);
-      c.best = graded.reduce((b, g) => !b || g.four > b.four || (g.four === b.four && g.ten > b.ten) ? g : b, null);
+      c.best = graded.reduce((b, g) => !b || g.ten > b.ten ? g : b, null);
       c.tc = c.tries[c.tries.length - 1].tc;
       c.state = !c.best ? 'pending' : c.best.letter === 'F' ? 'debt' : 'pass';
-      c.failed = graded.filter(g => g.letter === 'F').length;
+      const t = c.tries[0].term;
+      if (!years.has(t.year)) years.set(t.year, { key: 'y' + t.year, name: t.yearName, short: 'Năm ' + t.years, year: t.year, terms: new Map() });
+      const y = years.get(t.year);
+      if (!y.terms.has(t.main)) y.terms.set(t.main, { key: t.main, no: t.no, name: 'Học kỳ ' + t.no, short: 'HK' + t.no + ' ' + t.years, courses: [] });
+      y.terms.get(t.main).courses.push(c);
     });
-    // Trung bình năm học: gộp mọi học kỳ trong năm (kể cả kỳ phụ, kỳ hè), môn học lại trong năm lấy lần cao nhất
-    const Y = [...new Set(T.map(t => t.year))].map(year => {
-      const inYear = T.filter(t => t.year === year), top = new Map();
-      inYear.forEach(t => t.list.forEach(g => {
-        const k = plain(g.course), o = top.get(k);
-        if (g.letter && (!o || g.four > o.four || (g.four === o.four && g.ten > o.ten))) top.set(k, g);
-      }));
-      const list = [...top.values()];
-      return { key: 'y' + year, name: inYear[0].yearName, short: 'Năm ' + inYear[0].short.split(' ').pop(), gpa4: average(list, 'four'), gpa10: average(list, 'ten'), tc: list.reduce((x, g) => x + g.tc, 0) };
+    const best = cs => cs.filter(c => c.best).map(c => c.best);
+    const Y = [...years.values()].sort((a, b) => a.year.localeCompare(b.year));
+    Y.forEach(y => {
+      y.terms = [...y.terms.values()].sort((a, b) => a.no - b.no);
+      y.terms.forEach(t => { t.avg = average(best(t.courses)); t.tc = sumTc(t.courses); });
+      const all = y.terms.flatMap(t => t.courses);
+      y.avg = average(best(all));
+      y.tc = sumTc(all);
     });
-    const best = C.filter(c => c.best).map(c => c.best);
-    const debts = C.filter(c => c.state === 'debt');
-    const gpa4 = average(best, 'four');
+    const debts = C.filter(c => c.state === 'debt'), avg = average(best(C));
     return {
-      terms: T, years: Y, courses: C, debts, pending: C.filter(c => c.state === 'pending'),
+      years: Y, terms: Y.flatMap(y => y.terms), courses: C, debts, pending: C.filter(c => c.state === 'pending'),
       retakes: C.filter(c => c.tries.filter(g => g.letter).length > 1),
-      gpa4, gpa10: average(best, 'ten'), rank: rankOf(gpa4),
-      doneTc: C.filter(c => c.state === 'pass').reduce((x, c) => x + c.tc, 0),
-      debtTc: debts.reduce((x, c) => x + c.tc, 0)
+      avg, rank: rankOf(avg), tc: sumTc(C), debtTc: sumTc(debts)
     };
   }
 
   /** Điểm cần đạt trung bình ở số tín chỉ còn lại để chạm mốc. */
   function needed(sum, target, remaining) {
-    const l = sum.courses.filter(c => c.best && c.tc > 0);
-    const tc = l.reduce((x, c) => x + c.tc, 0), pts = l.reduce((x, c) => x + c.tc * c.best.four, 0);
+    const l = sum.courses.filter(c => c.best && c.tc > 0), tc = sumTc(l), pts = l.reduce((x, c) => x + c.tc * c.best.ten, 0);
     return remaining > 0 ? (target * (tc + remaining) - pts) / remaining : null;
   }
 
-  root.Calc = { RANKS, SCALE, clean, plain, round2, rankOf, fromTen, term, parseSheet, summarize, average, needed };
+  root.Calc = { RANKS, PASS, clean, plain, round2, rankOf, term, parseSheet, summarize, average, needed };
 })(typeof window === 'undefined' ? globalThis : window);

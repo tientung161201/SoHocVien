@@ -21,8 +21,13 @@ Khi sửa `Code.gs`: **Triển khai > Quản lý các tùy chọn triển khai >
 
 ## Cách tính
 
-- Trung bình tích luỹ theo tín chỉ, môn học nhiều lần lấy lần cao nhất, môn 0 tín chỉ là môn điều kiện và không tính vào trung bình.
-- Môn chưa có điểm được để riêng, không tính là 0.
-- Màn hình ưu tiên điểm hệ 10. Trung bình năm học gộp cả kỳ phụ và kỳ hè, môn học lại trong năm lấy lần cao nhất.
-- Xếp loại hệ 4: Xuất sắc từ 3,6; Giỏi từ 3,2; Khá từ 2,5; Trung bình khá từ 2,3; Trung bình từ 2,0.
+- Mọi điểm hiển thị theo hệ 10, trung bình nhân hệ số tín chỉ.
+- Cấp bậc: môn học trong học kỳ, học kỳ trong năm học, năm học trong khoá.
+- Môn học hoặc thi nhiều lần chỉ tính một lần: đặt ở học kỳ học đầu tiên, lấy điểm cao nhất. Vì vậy trung bình học kỳ có thể cao hơn số in trong tệp gốc.
+- Môn 0 tín chỉ là môn điều kiện, môn chưa có điểm để riêng; cả hai không tính vào trung bình.
+- Xếp loại: Xuất sắc từ 9; Giỏi từ 8; Khá từ 7; Trung bình từ 5; Yếu dưới 5. Đổi mốc ở đầu tệp `calc.js`.
 - Thêm cột vào trang `Học viên` thì cột tự hiện trên web. Cột có tên bắt đầu bằng "Ghi chú" chỉ quản trị viên thấy.
+
+## Mật khẩu
+
+Học viên và lớp trưởng bắt buộc đổi mật khẩu ở lần đăng nhập đầu và sau mỗi lần quản trị viên đặt lại. Bảng tính chỉ giữ mã băm nên không ai xem được mật khẩu; quản trị viên đặt lại hoặc khoá tài khoản bất cứ lúc nào.
